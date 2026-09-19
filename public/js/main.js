@@ -19,7 +19,8 @@ window.addEventListener('popstate', (e) => {
             socket.emit('leaveRoom');
             state.roundActive = false;
             state.gameStarted = false;
-            hideGameOverScreen();\n            hideMobileControls();
+            hideGameOverScreen();
+            hideMobileControls();
             
             // Re-enable join inputs
             document.getElementById('playerName').disabled = false;
@@ -37,7 +38,8 @@ const availableMaps = ['map1', 'map2', 'map3', 'map4', 'map5'];
 
 // Check if we were already in a game
 if (state.gameStarted) {
-    setActiveScreen('gameScreen');\n    showMobileControls();
+    setActiveScreen('gameScreen');
+    showMobileControls();
 } else {
     setActiveScreen('homeScreen');
 }
@@ -355,7 +357,8 @@ export function hideMobileControls() {
         mobileControls.classList.add('hidden');
     }
 }
-\n// --- Game Loop ---
+
+// --- Game Loop ---
 export function gameLoop(currentTime) {
     state.animationFrameId = requestAnimationFrame(gameLoop);
     if (!state.gameStarted) return;
