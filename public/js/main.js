@@ -19,7 +19,7 @@ window.addEventListener('popstate', (e) => {
             socket.emit('leaveRoom');
             state.roundActive = false;
             state.gameStarted = false;
-            hideGameOverScreen();
+            hideGameOverScreen();\n            hideMobileControls();
             
             // Re-enable join inputs
             document.getElementById('playerName').disabled = false;
@@ -37,7 +37,7 @@ const availableMaps = ['map1', 'map2', 'map3', 'map4', 'map5'];
 
 // Check if we were already in a game
 if (state.gameStarted) {
-    setActiveScreen('gameScreen');
+    setActiveScreen('gameScreen');\n    showMobileControls();
 } else {
     setActiveScreen('homeScreen');
 }
@@ -278,6 +278,7 @@ socket.on('gameOver', (data) => {
     updateTimerDisplay();
     hideRoundBanner();
     showGameOverScreen(data.loser || data.loserId);
+    hideMobileControls();
 });
 
 socket.on('playerLeft', () => {
@@ -309,7 +310,52 @@ window.addEventListener('keyup', (e) => {
     if (key === 'arrowup' || key === 'w' || key === ' ') state.keys['ArrowUp'] = false;
 });
 
-// --- Game Loop ---
+
+// --- Mobile Controls ---
+const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+const mobileControls = document.getElementById('mobileControls');
+const btnLeft = document.getElementById('btnLeft');
+const btnRight = document.getElementById('btnRight');
+const btnJump = document.getElementById('btnJump');
+
+function handleTouch(btn, key, isDown) {
+    if (!btn) return;
+    if (isDown) {
+        btn.classList.add('active');
+        state.keys[key] = true;
+        if (key === 'ArrowUp') state.jumpBufferTime = 0.1;
+    } else {
+        btn.classList.remove('active');
+        state.keys[key] = false;
+    }
+}
+
+if (isTouchDevice && btnLeft && btnRight && btnJump) {
+    btnLeft.addEventListener('touchstart', (e) => { e.preventDefault(); handleTouch(btnLeft, 'ArrowLeft', true); });
+    btnLeft.addEventListener('touchend', (e) => { e.preventDefault(); handleTouch(btnLeft, 'ArrowLeft', false); });
+    btnLeft.addEventListener('touchcancel', (e) => { handleTouch(btnLeft, 'ArrowLeft', false); });
+
+    btnRight.addEventListener('touchstart', (e) => { e.preventDefault(); handleTouch(btnRight, 'ArrowRight', true); });
+    btnRight.addEventListener('touchend', (e) => { e.preventDefault(); handleTouch(btnRight, 'ArrowRight', false); });
+    btnRight.addEventListener('touchcancel', (e) => { handleTouch(btnRight, 'ArrowRight', false); });
+
+    btnJump.addEventListener('touchstart', (e) => { e.preventDefault(); handleTouch(btnJump, 'ArrowUp', true); });
+    btnJump.addEventListener('touchend', (e) => { e.preventDefault(); handleTouch(btnJump, 'ArrowUp', false); });
+    btnJump.addEventListener('touchcancel', (e) => { handleTouch(btnJump, 'ArrowUp', false); });
+}
+
+export function showMobileControls() {
+    if (isTouchDevice && mobileControls) {
+        mobileControls.classList.remove('hidden');
+    }
+}
+
+export function hideMobileControls() {
+    if (mobileControls) {
+        mobileControls.classList.add('hidden');
+    }
+}
+\n// --- Game Loop ---
 export function gameLoop(currentTime) {
     state.animationFrameId = requestAnimationFrame(gameLoop);
     if (!state.gameStarted) return;
