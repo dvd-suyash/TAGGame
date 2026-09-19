@@ -644,3 +644,66 @@ button {
         right: 8px;
     }
     }
+
+/* MOBILE CONTROLS */
+.mobile-controls {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 100;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    padding: 30px 20px;
+    padding-bottom: max(30px, env(safe-area-inset-bottom));
+}
+
+.mobile-controls.hidden {
+    display: none !important;
+}
+
+.dpad {
+    display: flex;
+    gap: 15px;
+    pointer-events: auto;
+}
+
+.action-buttons {
+    pointer-events: auto;
+}
+
+.touch-btn {
+    width: 75px;
+    height: 75px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.1);
+    border: 2px solid rgba(255, 255, 255, 0.2);
+    color: rgba(255, 255, 255, 0.6);
+    font-size: 28px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    backdrop-filter: blur(5px);
+    -webkit-backdrop-filter: blur(5px);
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+    outline: none;
+    transition: background 0.1s, transform 0.1s;
+}
+
+.touch-btn.active {
+    background: rgba(255, 255, 255, 0.3);
+    color: #fff;
+    transform: scale(0.92);
+}
+
+#btnJump {
+    width: 90px;
+    height: 90px;
+    font-size: 18px;
+    font-weight: bold;
+}
