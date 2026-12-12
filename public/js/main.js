@@ -1,378 +1,443 @@
-import { state } from './state.js';
-import { ui, setActiveScreen, showError, showRoundBanner, hideRoundBanner, updateRoleDisplay, updateTimerDisplay, showGameOverScreen, hideGameOverScreen, renderLobbyUI } from './ui.js';
-import * as constants from './constants.js';
-import { socket } from './network.js';
-import { getMapDefinition, initPlatforms, updatePlatforms } from './map.js';
-import { initializePlayers, updateRemotePlayers, updatePlayer, checkCollisions, updateBots, initBotAI, recordPlayerInputs } from './physics.js';
-import { draw } from './render.js';
-import { initHeroAnimation } from './hero-animation.js';
+// TAG 3D: boots the renderer, runs the bot match behind the menu, and moves between
+// solo rounds, online rooms and results.
+import * as C from '../shared/constants.js';
+import { MAPS, MAP_ORDER } from '../shared/maps.js';
+import { Stage } from './render/stage.js';
+import { ArenaView } from './render/arena.js';
+import { Characters } from './render/characters.js';
+import { Effects } from './render/fx.js';
+import { FollowCamera } from './game/camera.js';
+import { Input } from './game/input.js';
+import { LocalSession } from './game/session.js';
+import { Hud } from './ui/hud.js';
+import { Menus } from './ui/menus.js';
+import { sfx, unlockAudio, setSound, soundEnabled } from './audio.js';
 
+const $ = id => document.getElementById(id);
+const app = $('app');
+const isTouch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0 && !matchMedia('(pointer: fine)').matches;
+app.dataset.touch = String(isTouch);
 
-initHeroAnimation();
+const stage = new Stage($('scene'));
+const characters = new Characters(stage, $('labels'));
+const fx = new Effects(stage.scene);
+const camera = new FollowCamera(stage);
+const input = new Input();
+const hud = new Hud();
+input.enabled = false;
+input.attachTouch({
+    zone: $('stickZone'),
+    stickEl: $('stick'),
+    knobEl: $('knob'),
+    jumpBtn: $('btnJump'),
+    dashBtn: $('btnDash'),
+    onFirstTouch: () => { app.dataset.touch = 'true'; }
+});
 
-// --- History API for Browser Back Button ---
-try{window.history.replaceState({ screenId: 'homeScreen' }, "", "#homeScreen");}catch(e){console.warn(e);}
-window.addEventListener('popstate', (e) => {
-    if (e.state && e.state.screenId) {
-        setActiveScreen(e.state.screenId, false);
-        if (e.state.screenId === 'homeScreen') {
-            socket.emit('leaveRoom');
-            state.roundActive = false;
-            state.gameStarted = false;
-            hideGameOverScreen();
-            hideMobileControls();
-            
-            // Re-enable join inputs
-            document.getElementById('playerName').disabled = false;
-            document.getElementById('roomCode').disabled = false;
-            document.getElementById('btnHost').disabled = false;
-            document.getElementById('btnJoin').disabled = false;
-        }
+const BOT_NAMES = ['Pip', 'Mochi', 'Bolt', 'Tofu', 'Zuzu', 'Nori', 'Kiwi', 'Bean'];
+const shuffled = list => [...list].sort(() => Math.random() - 0.5);
+
+let session = null;
+let arena = null;
+let screen = 'home';
+let paused = false;
+let net = null;
+let NetMod = null;
+let joinBase = location.origin;
+let attractIndex = Math.floor(Math.random() * MAP_ORDER.length);
+let pendingResults = null;
+const tracks = new Map();
+
+const menus = new Menus(app, {
+    onSolo: () => startSolo(),
+    onHost: () => hostRoom(),
+    onJoin: code => joinRoom(code),
+    onStart: () => net && net.start(),
+    onLeave: () => leaveOnline(),
+    onRoomSettings: s => { if (net && net.room && net.room.hostId === net.id) net.settings(s); },
+    onAgain: () => playAgain(),
+    onResultsBack: () => resultsBack(),
+    onPause: () => setPaused(true),
+    onResume: () => setPaused(false),
+    onQuit: () => quitRound(),
+    onSound: () => {
+        setSound(!soundEnabled());
+        menus.setSoundLabel(soundEnabled());
     }
 });
-// -------------------------------------------
+menus.setSoundLabel(soundEnabled());
 
+// ---------------------------------------------------------------------------
+// Sessions
 
-// Setup basic map definitions array for host to cycle through
-const availableMaps = ['map1', 'map2', 'map3', 'map4', 'map5'];
-
-// Check if we were already in a game
-if (state.gameStarted) {
-    setActiveScreen('gameScreen');
-    showMobileControls();
-} else {
-    setActiveScreen('homeScreen');
+function startSession(s) {
+    if (session) session.dispose();
+    session = s;
+    if (!arena || arena.map.id !== s.map.id) {
+        if (arena) arena.dispose();
+        arena = new ArenaView(stage, s.map, s.world);
+    } else {
+        arena.setWorld(s.world);
+    }
+    characters.clear();
+    characters.sync(s.players, s.meId);
+    fx.clear();
+    tracks.clear();
+    const focus = s.me() || s.players.find(p => p.isIt) || s.players[0];
+    camera.setBounds(s.map.bounds);
+    camera.zoom = s.meId ? 1 : 1.2;
+    camera.snap(focus.x, focus.y, focus.z);
+    hud.reset(s);
+    pendingResults = null;
 }
 
-// --- Home Screen Actions ---
-const btnHostMatch = document.getElementById('btnHostMatch');
-if (btnHostMatch) {
-    btnHostMatch.addEventListener('click', () => {
-        if (!socket.connected) {
-            import('./ui.js').then(module => module.showError("Disconnected from server. Refresh the page."));
-            return;
+function startAttract() {
+    const mapId = MAP_ORDER[attractIndex++ % MAP_ORDER.length];
+    const names = shuffled(BOT_NAMES);
+    const roster = [0, 1, 2, 3].map(i => ({ id: `a${i}`, name: names[i], isBot: true, colorIndex: i, level: 'normal' }));
+    startSession(new LocalSession({ mapId, roster, botLevel: 'normal', roundSeconds: 60 }));
+}
+
+function startSolo() {
+    unlockAudio();
+    const st = menus.solo;
+    const mapId = st.mapId === 'random' || !MAPS[st.mapId] ? MAP_ORDER[Math.floor(Math.random() * MAP_ORDER.length)] : st.mapId;
+    const names = shuffled(BOT_NAMES);
+    const roster = [{ id: 'me', name: menus.name, colorIndex: 0 }];
+    for (let i = 0; i < st.bots; i++) roster.push({ id: `bot${i}`, name: names[i], isBot: true, colorIndex: i + 1, level: st.level });
+    localStorage.setItem('tag.name', menus.name);
+    startSession(new LocalSession({ mapId, roster, meId: 'me', botLevel: st.level, roundSeconds: st.seconds }));
+    enterPlay();
+}
+
+let rotateTipShown = false;
+
+function enterPlay() {
+    screen = 'play';
+    paused = false;
+    $('pause').hidden = true;
+    menus.show('play');
+    $('touch').hidden = app.dataset.touch !== 'true';
+    input.enabled = true;
+    input.releaseAll();
+    if (app.dataset.touch === 'true' && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+        document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+    }
+    // the arenas are wide, so a tall screen sees little to either side
+    if (app.dataset.touch === 'true' && innerHeight > innerWidth && !rotateTipShown) {
+        rotateTipShown = true;
+        menus.toast('Tip: turn your phone sideways to see more of the arena', 3500);
+    }
+}
+
+function goHome() {
+    screen = 'home';
+    paused = false;
+    $('pause').hidden = true;
+    input.enabled = false;
+    menus.show('home');
+    startAttract();
+}
+
+function setPaused(on) {
+    if (screen !== 'play') return;
+    paused = on;
+    $('pause').hidden = !on;
+    input.enabled = !on;
+    input.releaseAll();
+    menus.setPauseNote(on && session && session.kind === 'online' ? 'The round keeps going for everyone else while this menu is open.' : '');
+}
+
+function quitRound() {
+    if (session && session.kind === 'online') leaveOnline();
+    else goHome();
+}
+
+function playAgain() {
+    if (session && session.kind === 'online') {
+        if (net && net.room && net.room.hostId === net.id) net.start();
+        return;
+    }
+    startSolo();
+}
+
+function resultsBack() {
+    if (session && session.kind === 'online' && net && net.room) {
+        screen = 'lobby';
+        menus.show('lobby');
+        menus.renderLobby(net.room, net.id, joinBase);
+        return;
+    }
+    goHome();
+}
+
+function showResults() {
+    if (!session || !session.results) return;
+    screen = 'results';
+    input.enabled = false;
+    menus.show('results');
+    const map = session.map;
+    const isHost = !!(net && net.room && net.room.hostId === net.id);
+    menus.renderResults({ results: session.results, meId: session.meId, mapName: `${map.name} · ${map.tagline}`, kind: session.kind, isHost });
+    const mine = session.results.standings.find(s => s.id === session.meId);
+    if (mine) {
+        if (mine.id === session.results.loserId) sfx.lose();
+        else if (mine.place === 1) sfx.win();
+    }
+    setTimeout(() => $('btnAgain').disabled || $('btnAgain').focus({ preventScroll: true }), 50);
+}
+
+// ---------------------------------------------------------------------------
+// Online
+
+async function ensureNet() {
+    if (net) return net;
+    NetMod = await import('./game/net.js');
+    net = new NetMod.Net();
+    net.on('room', room => {
+        if (screen === 'lobby') menus.renderLobby(room, net.id, joinBase);
+        if (screen === 'results' && session && session.kind === 'online') {
+            const btn = $('btnAgain');
+            const isHost = room.hostId === net.id;
+            btn.disabled = !isHost;
+            btn.textContent = isHost ? 'Next round' : 'Waiting for the host…';
         }
-        try {
-            state.selectedMaxPlayers = 4;
-            state.selectedMapId = 'map1';
-            socket.emit('createRoom', { maxPlayers: 4, mapId: 'map1', roundDuration: 75 });
-        } catch(e) {
-            import('./ui.js').then(module => module.showError(e.toString()));
+    });
+    net.on('matchStart', info => {
+        startSession(new NetMod.OnlineSession(net, info));
+        enterPlay();
+        if (info.spectating) menus.toast('Round in progress. You join the next one.');
+    });
+    net.on('closed', info => {
+        menus.toast(info.reason || 'The room was closed.');
+        goHome();
+    });
+    net.on('disconnect', () => {
+        if (screen !== 'home') {
+            menus.toast('Lost connection to the game server.', 4000);
+            goHome();
         }
     });
-}
-
-const btnJoinMatch = document.getElementById('btnJoinMatch');
-const joinCodeInput = document.getElementById('joinCodeInput');
-if (btnJoinMatch && joinCodeInput) {
-    btnJoinMatch.addEventListener('click', () => {
-        const code = joinCodeInput.value.trim().toUpperCase();
-        if (code.length > 0) {
-            socket.emit('joinRoom', code);
-        } else {
-            showError("Enter a room code.");
-        }
-    });
-    joinCodeInput.addEventListener('keypress', (e) => {
-        if (e.key === 'Enter') btnJoinMatch.click();
-    });
-}
-
-// --- Lobby Actions (Host Only) ---
-const btnPrevMap = document.getElementById('btnPrevMap');
-const btnNextMap = document.getElementById('btnNextMap');
-if (btnPrevMap && btnNextMap) {
-    btnPrevMap.addEventListener('click', () => {
-        if (!state.isHost) return;
-        let idx = availableMaps.indexOf(state.selectedMapId);
-        idx = (idx - 1 + availableMaps.length) % availableMaps.length;
-        state.selectedMapId = availableMaps[idx];
-        renderLobbyUI(state.isHost);
-        socket.emit('updateRoomSettings', { maxPlayers: state.selectedMaxPlayers, mapId: state.selectedMapId });
-    });
-    btnNextMap.addEventListener('click', () => {
-        if (!state.isHost) return;
-        let idx = availableMaps.indexOf(state.selectedMapId);
-        idx = (idx + 1) % availableMaps.length;
-        state.selectedMapId = availableMaps[idx];
-        renderLobbyUI(state.isHost);
-        socket.emit('updateRoomSettings', { maxPlayers: state.selectedMaxPlayers, mapId: state.selectedMapId });
-    });
-}
-
-const btnSizeDown = document.getElementById('btnSizeDown');
-const btnSizeUp = document.getElementById('btnSizeUp');
-if (btnSizeDown && btnSizeUp) {
-    btnSizeDown.addEventListener('click', () => {
-        if (!state.isHost) return;
-        if (state.selectedMaxPlayers > 2) {
-            state.selectedMaxPlayers--;
-            renderLobbyUI(state.isHost);
-            socket.emit('updateRoomSettings', { maxPlayers: state.selectedMaxPlayers, mapId: state.selectedMapId });
-        }
-    });
-    btnSizeUp.addEventListener('click', () => {
-        if (!state.isHost) return;
-        if (state.selectedMaxPlayers < 4) {
-            state.selectedMaxPlayers++;
-            renderLobbyUI(state.isHost);
-            socket.emit('updateRoomSettings', { maxPlayers: state.selectedMaxPlayers, mapId: state.selectedMapId });
-        }
-    });
-}
-
-const btnStartGame = document.getElementById('btnStartGame');
-if (btnStartGame) {
-    btnStartGame.addEventListener('click', () => {
-        if (state.isHost) {
-            socket.emit('startGame');
-        }
-    });
-}
-
-if (ui.playAgainBtn) {
-    ui.playAgainBtn.addEventListener('click', () => {
-        setActiveScreen('lobbyScreen');
-        hideGameOverScreen();
-    });
-}
-
-
-// --- Socket Events ---
-socket.on('roomCreated', (roomCode) => {
     try {
-        state.currentRoomCode = roomCode;
-        state.isHost = true;
-        setActiveScreen('lobbyScreen');
-        renderLobbyUI(true);
-    } catch(e) {
-        showError(e.toString());
+        const info = await fetch('/api/info').then(r => r.json());
+        const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+        if (local && info.lan && info.lan.length) joinBase = info.lan[0];
+    } catch {
+        // static hosting without the API: share the page's own address
     }
-});
+    return net;
+}
 
-socket.on('roomJoined', (data) => {
-    state.myPlayerId = socket.id;
-    state.myPlayerNumber = data.playerNumber;
-    state.currentRoomCode = data.roomCode;
-    state.selectedMaxPlayers = data.maxPlayers;
-    state.selectedMapId = data.mapId;
-    state.isHost = false; 
-    
-    // Check if we are host based on player array
-    if(data.players && data.players[0] && data.players[0].id === socket.id) {
-        state.isHost = true;
+async function hostRoom() {
+    unlockAudio();
+    menus.homeError('');
+    try {
+        const n = await ensureNet();
+        localStorage.setItem('tag.name', menus.name);
+        const res = await n.create(menus.name, menus.roomSettings());
+        if (!res.ok) throw new Error(res.error || 'Could not create a room.');
+        showLobby();
+    } catch (err) {
+        menus.homeError(err.message.includes('timed out') ? 'The game server did not answer. Is it running?' : err.message);
     }
-    
-    setActiveScreen('lobbyScreen');
-    renderLobbyUI(state.isHost);
-});
+}
 
-socket.on('roomSettingsUpdated', (settings) => {
-    state.selectedMaxPlayers = settings.maxPlayers;
-    state.selectedMapId = settings.mapId;
-    renderLobbyUI(state.isHost);
-});
-
-socket.on('playerListUpdate', (players) => {
-    state.players = {};
-    players.forEach(p => {
-        state.players[p.id] = p;
-    });
-    if(players[0] && players[0].id === socket.id) {
-        state.isHost = true;
+async function joinRoom(raw) {
+    unlockAudio();
+    menus.homeError('');
+    const code = String(raw || '').toUpperCase().replace(/[^A-Z]/g, '');
+    if (code.length !== 4) {
+        menus.homeError('Room codes are 4 letters.');
+        return;
     }
-    if (document.getElementById('lobbyScreen').classList.contains('active')) {
-        renderLobbyUI(state.isHost);
+    try {
+        const n = await ensureNet();
+        localStorage.setItem('tag.name', menus.name);
+        const res = await n.join(code, menus.name);
+        if (!res.ok) throw new Error(res.error);
+        if (!session || session.kind !== 'online') showLobby();
+    } catch (err) {
+        menus.homeError(err.message.includes('timed out') ? 'The game server did not answer. Is it running?' : err.message);
     }
-});
+}
 
-socket.on('error', (message) => {
-    showError(message);
-});
+function showLobby() {
+    screen = 'lobby';
+    input.enabled = false;
+    menus.show('lobby');
+    if (net.room) menus.renderLobby(net.room, net.id, joinBase);
+}
 
-// -- Game Events --
-socket.on('gameStart', (playerData) => {
-    state.currentMapId = playerData.mapId || state.selectedMapId;
-    state.gameStarted = true;
-    state.gameOver = false;
-    state.roundActive = false;
-    state.roundMotionStartTime = null;
-    
-    initializePlayers(playerData.players || Object.values(state.players));
-    initPlatforms(state.currentMapId);
-    
-    setActiveScreen('gameScreen');
-    hideGameOverScreen();
-    showRoundBanner("GET READY");
-    
-    if (!state.animationFrameId) {
-        state.lastFrameTime = performance.now();
-        gameLoop(state.lastFrameTime);
-    }
-});
+function leaveOnline() {
+    if (net) net.leave();
+    goHome();
+}
 
-socket.on('roundCountdown', (secondsRemaining) => {
-    state.roundActive = false;
-    if (secondsRemaining > 0) {
-        showRoundBanner(secondsRemaining.toString());
-    } else {
-        showRoundBanner("GO!");
-        setTimeout(() => hideRoundBanner(), 1000);
-    }
-});
+// ---------------------------------------------------------------------------
+// Events: rules (tags, countdown, end) and effects derived from movement
 
-socket.on('roundLive', () => {
-    state.roundActive = true;
-    state.roundMotionStartTime = performance.now();
-    hideRoundBanner();
-});
+const nameOf = id => {
+    const p = session.players.find(q => q.id === id);
+    if (!p) return 'Someone';
+    return p.id === session.meId ? 'You' : p.name;
+};
 
-socket.on('tagOccurred', (data) => {
-    data.players.forEach(player => {
-        if (state.players[player.id]) {
-            Object.assign(state.players[player.id], player);
-        }
-    });
-    updateRoleDisplay();
-});
+function nearness(p) {
+    if (!session.meId) return screen === 'home' ? 0 : 0.6;
+    if (p.id === session.meId) return 1;
+    const me = session.me();
+    const d = Math.hypot(p.x - me.x, p.z - me.z);
+    return Math.max(0, 1 - d / 22) * 0.8;
+}
 
-socket.on('timerUpdate', (secondsRemaining) => {
-    state.timeRemaining = secondsRemaining;
-    updateTimerDisplay();
-});
-
-socket.on('tick', (buffer) => {
-    if (!state.roundActive) return;
-    const view = new Float32Array(buffer);
-    for (let i = 0; i < view.length; i += 6) {
-        const pNumber = view[i];
-        const px = view[i + 1];
-        const py = view[i + 2];
-        const pvx = view[i + 3];
-        const pvy = view[i + 4];
-        const pisIt = view[i + 5] === 1;
-
-        const targetPlayer = Object.values(state.players).find(p => p.number === pNumber);
-        if (targetPlayer) {
-            if (targetPlayer.id === socket.id) {
-                // We are the local player, server only updates our 'isIt' state
-                targetPlayer.isIt = pisIt;
-            } else if (state.isHost && targetPlayer.isBot) {
-                // We are the host running the bot physics. Only sync 'isIt' from server.
-                targetPlayer.isIt = pisIt;
+function handleEvents(events) {
+    const playing = screen === 'play';
+    for (const ev of events) {
+        if (ev.type === 'countdown') {
+            if (playing) sfx.count();
+        } else if (ev.type === 'go') {
+            if (playing) sfx.go();
+        } else if (ev.type === 'tag') {
+            const victim = session.players.find(p => p.id === ev.taggedId);
+            const x = victim ? victim.x : ev.x;
+            const y = victim ? victim.y : ev.y;
+            const z = victim ? victim.z : ev.z;
+            fx.burst(x, y + 0.8, z, C.IT_COLOR, 22, 6, 0.13, 0.7);
+            fx.burst(x, y + 0.8, z, '#ffd04d', 10, 4, 0.09, 0.5);
+            fx.ring(x, y + 0.1, z, C.IT_COLOR, 3.2, 0.5);
+            if (!playing) continue;
+            if (ev.taggedId === session.meId) {
+                sfx.youreIt();
+                camera.shake(0.5);
+                input.vibrate(70);
+            } else if (ev.taggerId === session.meId) {
+                sfx.escaped();
+                camera.shake(0.25);
+                input.vibrate(30);
             } else {
-                // Remote player (or bot viewed by non-host)
-                targetPlayer.targetX = px;
-                targetPlayer.targetY = py;
-                targetPlayer.velocityX = pvx;
-                targetPlayer.velocityY = pvy;
-                targetPlayer.isIt = pisIt;
+                sfx.tag(Math.max(0.25, nearness(victim || { x, z, id: '' })));
             }
+            hud.addFeed(`${escapeHtml(nameOf(ev.taggerId))} tagged <b>${escapeHtml(nameOf(ev.taggedId))}</b>`);
+        } else if (ev.type === 'end') {
+            if (playing) {
+                sfx.buzzer();
+                input.enabled = false;
+                pendingResults = setTimeout(showResults, 1500);
+            } else if (screen === 'home' && session.kind === 'attract') {
+                setTimeout(() => { if (screen === 'home' && session && session.phase === 'ended') startAttract(); }, 2500);
+            }
+        } else if (ev.type === 'roster') {
+            characters.sync(session.players, session.meId);
         }
     }
-});
-
-socket.on('gameOver', (data) => {
-    state.gameStarted = false;
-    state.gameOver = true;
-    state.roundActive = false;
-    state.timeRemaining = 0;
-    updateTimerDisplay();
-    hideRoundBanner();
-    showGameOverScreen(data.loser || data.loserId);
-    hideMobileControls();
-});
-
-socket.on('playerLeft', () => {
-    showError('Other player left the game');
-    setTimeout(() => {
-        location.reload();
-    }, 2000);
-});
-
-// --- Key Listeners ---
-window.addEventListener('keydown', (e) => {
-    if (e.target && e.target.tagName && e.target.tagName.toLowerCase() === 'input') return;
-    const key = e.key.toLowerCase();
-    
-    if (key === 'arrowleft' || key === 'a') state.keys['ArrowLeft'] = true;
-    if (key === 'arrowright' || key === 'd') state.keys['ArrowRight'] = true;
-    if (key === 'arrowdown' || key === 's') state.keys['ArrowDown'] = true;
-    
-    if (key === 'arrowup' || key === 'w' || key === ' ') {
-        state.jumpBufferTime = 0.1; // allows bunny hopping if held
-        state.keys['ArrowUp'] = true;
-    }
-});
-window.addEventListener('keyup', (e) => {
-    const key = e.key.toLowerCase();
-    if (key === 'arrowleft' || key === 'a') state.keys['ArrowLeft'] = false;
-    if (key === 'arrowright' || key === 'd') state.keys['ArrowRight'] = false;
-    if (key === 'arrowdown' || key === 's') state.keys['ArrowDown'] = false;
-    if (key === 'arrowup' || key === 'w' || key === ' ') state.keys['ArrowUp'] = false;
-});
-
-
-// --- Mobile Controls ---
-const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-const mobileControls = document.getElementById('mobileControls');
-const btnLeft = document.getElementById('btnLeft');
-const btnRight = document.getElementById('btnRight');
-const btnJump = document.getElementById('btnJump');
-
-function handleTouch(btn, key, isDown) {
-    if (!btn) return;
-    if (isDown) {
-        btn.classList.add('active');
-        state.keys[key] = true;
-        if (key === 'ArrowUp') state.jumpBufferTime = 0.1;
-    } else {
-        btn.classList.remove('active');
-        state.keys[key] = false;
-    }
 }
 
-if (isTouchDevice && btnLeft && btnRight && btnJump) {
-    btnLeft.addEventListener('touchstart', (e) => { e.preventDefault(); handleTouch(btnLeft, 'ArrowLeft', true); });
-    btnLeft.addEventListener('touchend', (e) => { e.preventDefault(); handleTouch(btnLeft, 'ArrowLeft', false); });
-    btnLeft.addEventListener('touchcancel', (e) => { handleTouch(btnLeft, 'ArrowLeft', false); });
-
-    btnRight.addEventListener('touchstart', (e) => { e.preventDefault(); handleTouch(btnRight, 'ArrowRight', true); });
-    btnRight.addEventListener('touchend', (e) => { e.preventDefault(); handleTouch(btnRight, 'ArrowRight', false); });
-    btnRight.addEventListener('touchcancel', (e) => { handleTouch(btnRight, 'ArrowRight', false); });
-
-    btnJump.addEventListener('touchstart', (e) => { e.preventDefault(); handleTouch(btnJump, 'ArrowUp', true); });
-    btnJump.addEventListener('touchend', (e) => { e.preventDefault(); handleTouch(btnJump, 'ArrowUp', false); });
-    btnJump.addEventListener('touchcancel', (e) => { handleTouch(btnJump, 'ArrowUp', false); });
+function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 }
 
-export function showMobileControls() {
-    if (isTouchDevice && mobileControls) {
-        mobileControls.classList.remove('hidden');
+function physicalFx(p) {
+    let t = tracks.get(p.id);
+    if (!t) {
+        tracks.set(p.id, { g: p.grounded, vy: p.vy, dash: p.dashing, water: p.inWater });
+        return;
     }
+    const isMe = p.id === session.meId;
+    const near = nearness(p);
+    const dust = session.map.theme === 'snow' ? '#ffffff' : '#ece4d6';
+    if (t.g && !p.grounded && p.vy > 4) {
+        if (p.vy > C.JUMP_VELOCITY + 1.5) {
+            fx.ring(p.x, p.y + 0.15, p.z, '#3cd6c5', 2.4, 0.45);
+            const pad = session.world.pads.reduce((best, q) => {
+                const d = Math.hypot(q.x - p.x, q.z - p.z);
+                return d < 2 && (!best || d < best.d) ? { id: q.id, d } : best;
+            }, null);
+            if (pad) arena.padBounce(pad.id);
+            if (near > 0) sfx.pad(near);
+        } else {
+            fx.dust(p.x, p.y, p.z, 0.35, dust);
+            if (isMe && screen === 'play') sfx.jump();
+        }
+    }
+    if (!t.g && p.grounded) {
+        const impact = -t.vy;
+        if (impact > 6) {
+            fx.dust(p.x, p.y, p.z, Math.min(1.5, impact / 12), dust);
+            if (near > 0) sfx.land(near * Math.min(1, impact / 14));
+            if (isMe && impact > 17) camera.shake(0.12);
+        }
+    }
+    if (!t.dash && p.dashing && near > 0) sfx.dash(near);
+    if (p.dashing) fx.trail(p.x, p.y, p.z, C.PLAYER_COLORS[p.colorIndex % 6].hex);
+    if (!t.water && p.inWater) {
+        fx.splash(p.x, p.y, p.z);
+        if (near > 0) sfx.splash(near);
+    }
+    t.g = p.grounded;
+    t.vy = p.vy;
+    t.dash = p.dashing;
+    t.water = p.inWater;
 }
 
-export function hideMobileControls() {
-    if (mobileControls) {
-        mobileControls.classList.add('hidden');
+// ---------------------------------------------------------------------------
+// Frame loop
+
+let last = performance.now();
+let time = 0;
+const fadeFocus = { x: 0, y: 0, z: 0 };
+
+function frame(now) {
+    requestAnimationFrame(frame);
+    const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
+    last = now;
+    time += dt;
+    input.sample();
+
+    if (session) {
+        const frozen = paused && session.kind !== 'online';
+        if (!frozen) {
+            const controlling = screen === 'play' && !paused && session.meId && session.phase !== 'ended';
+            handleEvents(session.update(dt, controlling ? input : null));
+        }
+        characters.update(session.players, frozen ? 0 : dt, time, session.world);
+        if (!frozen) for (const p of session.players) physicalFx(p);
+
+        const me = session.me();
+        const playingMe = screen === 'play' && me;
+        const focus = playingMe ? me : (session.players.find(p => p.isIt) || session.players[0]);
+        camera.zoom = playingMe ? 1 : 1.2;
+        camera.update(frozen ? 0 : dt, focus);
+        fadeFocus.x = focus.x;
+        fadeFocus.y = focus.y + 0.9;
+        fadeFocus.z = focus.z;
+        arena.update(frozen ? 0 : dt, fadeFocus);
+        if (screen === 'play') hud.update(session, stage, camera);
     }
+    fx.update(paused && session && session.kind !== 'online' ? 0 : dt);
+    stage.render(now);
 }
 
-// --- Game Loop ---
-export function gameLoop(currentTime) {
-    state.animationFrameId = requestAnimationFrame(gameLoop);
-    if (!state.gameStarted) return;
-    const deltaTime = (currentTime - state.lastFrameTime) / 1000;
-    state.lastFrameTime = currentTime;
-    if (deltaTime > 0.1) return;
-    
-    if (state.roundActive) {
-        updatePlatforms(currentTime);
-        recordPlayerInputs(deltaTime);
-        updateBots(deltaTime);
-        updatePlayer(deltaTime);
-        checkCollisions();
-    }
-    updateRemotePlayers(deltaTime);
-    draw();
+// ---------------------------------------------------------------------------
+// Boot
+
+window.addEventListener('keydown', e => {
+    if (e.code === 'Escape' && screen === 'play') setPaused(!paused);
+});
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden && screen === 'play' && session && session.kind === 'solo') setPaused(true);
+});
+window.addEventListener('pointerdown', unlockAudio, { once: true });
+window.addEventListener('keydown', unlockAudio, { once: true });
+
+const params = new URLSearchParams(location.search);
+const joinCode = (params.get('join') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+if (joinCode) {
+    $('codeInput').value = joinCode;
+    history.replaceState(null, '', location.pathname);
+    menus.toast(`Room ${joinCode}: check your name, then press Join`, 4000);
 }
+
+goHome();
+requestAnimationFrame(frame);
+// handle for poking at a running game from the console
+window.__tag = { get session() { return session; }, get arena() { return arena; }, stage, camera };

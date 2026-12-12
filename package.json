@@ -1,17 +1,34 @@
 {
   "name": "tag-multiplayer-game",
-  "version": "1.0.0",
-  "description": "Realtime multiplayer TAG game built with Express and Socket.IO.",
+  "version": "2.0.0",
+  "description": "3D realtime tag for phones and laptops: Express + Socket.IO server, three.js client, server-side bots.",
   "main": "server.js",
+  "type": "module",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "vendor": "node scripts/build-vendor.mjs",
+    "test": "node scripts/physics-test.mjs && node scripts/sim-test.mjs",
+    "test:net": "node scripts/net-test.mjs"
   },
   "dependencies": {
+    "compression": "^1.8.2",
     "express": "^4.18.3",
+    "qrcode-generator": "^2.0.4",
     "socket.io": "^4.7.5"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.10",
+    "socket.io-client": "^4.8.4",
+    "three": "^0.187.0"
   },
   "engines": {
     "node": ">=18"
   },
-  "private": true
+  "private": true,
+  "overrides": {
+    "engine.io-client": {
+      "ws": "^8.23.2"
+    }
+  }
 }

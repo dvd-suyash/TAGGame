@@ -1,122 +1,161 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>TAG</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;500;700;900&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css">
-<script>window.addEventListener("error", function(e) { alert("Error: " + e.message); }); window.addEventListener("unhandledrejection", function(e) { alert("Unhandled Rejection: " + e.reason); });</script></head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+    <title>TAG: 3D chase for phones and laptops</title>
+    <meta name="description" content="Tag in 3D. Run, jump and dash across five arenas, solo against bots or with friends on the same Wi-Fi, on a phone or a laptop.">
+    <meta name="theme-color" content="#0a0a0c">
+    <meta name="color-scheme" content="dark">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="icon" type="image/png" href="/icons/icon-192.png">
+    <link rel="apple-touch-icon" href="/icons/icon-192.png">
+    <link rel="preload" href="/fonts/outfit-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/style.css">
+    <script type="importmap">{ "imports": { "three": "/vendor/three.min.js" } }</script>
+    <link rel="modulepreload" href="/vendor/three.min.js">
+    <script type="module" src="/js/main.js"></script>
+</head>
 <body>
-    <div class="mesh-bg"></div>
-    <div class="noise-overlay"></div>
+<div id="app" class="app" data-screen="home" data-touch="false">
+    <div class="viewport"><canvas id="scene" aria-hidden="true"></canvas></div>
+    <div id="labels" class="labels" aria-hidden="true"></div>
+    <div id="vignette" class="vignette" aria-hidden="true"></div>
+    <div id="arrows" class="arrows" aria-hidden="true"></div>
 
-    <!-- MAIN MENU -->
-    <main id="homeScreen" class="screen active">
-        <canvas id="heroCanvas" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; opacity: 0.8;"></canvas>
-        <div class="hero-container">
-            <h1 class="hero-title">The chase<br>begins here.</h1>
-            <div class="hero-actions">
-                <button id="btnHostMatch" class="btn-primary">
-                    <span class="btn-text">HOST PRIVATE MATCH</span>
+    <!-- In-game HUD -->
+    <section id="hud" class="hud" aria-label="Round status" hidden>
+        <div class="hud-top">
+            <ol id="roster" class="roster" aria-label="Players"></ol>
+            <div id="timer" class="timer" role="timer" aria-label="Time left"><span id="timerText">1:15</span></div>
+            <button id="btnPause" class="icon-btn hud-pause" type="button" aria-label="Pause">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.5"/><rect x="14" y="5" width="4" height="14" rx="1.5"/></svg>
+            </button>
+        </div>
+        <p id="role" class="role" aria-live="polite"></p>
+        <div id="countdown" class="countdown" aria-live="assertive"></div>
+        <ul id="feed" class="feed" aria-live="polite"></ul>
+        <div id="dashMeter" class="dash-meter" aria-hidden="true"><span>Dash</span><i><b id="dashFill"></b></i></div>
+        <p id="spectate" class="spectate" hidden>Watching this round. You play in the next one.</p>
+    </section>
+
+    <!-- Touch controls -->
+    <section id="touch" class="touch" aria-hidden="true" hidden>
+        <div id="stickZone" class="stick-zone"></div>
+        <div id="stick" class="stick"><div id="knob" class="knob"></div></div>
+        <button id="btnDash" class="touch-btn dash" type="button" tabindex="-1">
+            <svg class="cooldown" viewBox="0 0 100 100" aria-hidden="true"><circle id="dashRing" cx="50" cy="50" r="46" pathLength="100"/></svg>
+            <span>Dash</span>
+        </button>
+        <button id="btnJump" class="touch-btn jump" type="button" tabindex="-1"><span>Jump</span></button>
+    </section>
+
+    <!-- Home -->
+    <section id="home" class="screen home" aria-labelledby="title">
+        <header class="brand">
+            <h1 id="title" class="wordmark">TAG<span class="badge">3D</span></h1>
+            <p class="tagline">Run, jump and dash. Just don't be it when the buzzer goes.</p>
+        </header>
+        <div class="panel home-panel">
+            <label class="field">
+                <span>Your name</span>
+                <input id="nameInput" type="text" maxlength="14" autocomplete="nickname" spellcheck="false" enterkeyhint="go">
+            </label>
+            <button id="btnSolo" class="btn btn-primary" type="button">Play vs bots</button>
+            <button id="btnSoloSettings" class="link-btn" type="button">Pick map, bots and round length</button>
+            <div class="divider"><span>With friends</span></div>
+            <div class="friends">
+                <button id="btnHost" class="btn btn-secondary" type="button">Host a room</button>
+                <form id="joinForm" class="join" autocomplete="off">
+                    <input id="codeInput" type="text" maxlength="4" placeholder="CODE" aria-label="Room code" autocapitalize="characters" spellcheck="false" enterkeyhint="join">
+                    <button class="btn btn-secondary" type="submit">Join</button>
+                </form>
+            </div>
+            <p id="homeError" class="error" role="alert"></p>
+        </div>
+        <footer class="home-foot">
+            <p class="keys"><span><kbd>WASD</kbd> move</span><span><kbd>Space</kbd> jump, hold for higher</span><span><kbd>Shift</kbd> dash</span></p>
+            <p class="keys touch-keys">Left thumb moves. Right thumb jumps and dashes.</p>
+        </footer>
+    </section>
+
+    <!-- Solo settings -->
+    <section id="soloSheet" class="sheet" aria-labelledby="soloTitle" hidden>
+        <form id="soloForm" class="panel sheet-panel">
+            <header class="sheet-head">
+                <h2 id="soloTitle">Play vs bots</h2>
+                <button class="icon-btn" type="button" data-close aria-label="Close">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke-width="2.4" stroke-linecap="round"/></svg>
                 </button>
-                <div class="join-group">
-                    <input type="text" id="joinCodeInput" placeholder="ROOM CODE" autocomplete="off" maxlength="10">
-                    <button id="btnJoinMatch" class="btn-secondary">→</button>
+            </header>
+            <fieldset class="map-pick" id="soloMaps"><legend>Arena</legend></fieldset>
+            <fieldset class="seg-row"><legend>Bots</legend><div class="seg" id="soloBots"></div></fieldset>
+            <fieldset class="seg-row"><legend>Bot skill</legend><div class="seg" id="soloLevel"></div></fieldset>
+            <fieldset class="seg-row"><legend>Round</legend><div class="seg" id="soloSeconds"></div></fieldset>
+            <button class="btn btn-primary" type="submit">Start round</button>
+        </form>
+    </section>
+
+    <!-- Online lobby -->
+    <section id="lobby" class="screen lobby" aria-labelledby="lobbyCode" hidden>
+        <div class="panel lobby-panel">
+            <div class="lobby-share">
+                <div>
+                    <p class="eyebrow">Room code</p>
+                    <h2 id="lobbyCode" class="code">----</h2>
+                    <button id="btnShare" class="btn btn-secondary btn-small" type="button">Copy invite link</button>
                 </div>
+                <figure class="qr" id="qrBox">
+                    <img id="qrImg" width="132" height="132" alt="QR code that opens this room">
+                    <figcaption id="joinUrl"></figcaption>
+                </figure>
+            </div>
+            <h3 class="list-title">Players <span id="lobbyCount"></span></h3>
+            <ol id="lobbyPlayers" class="players"></ol>
+            <form id="hostSettings" class="host-settings">
+                <label class="select"><span>Arena</span><select id="roomMap"></select></label>
+                <fieldset class="seg-row"><legend>Room size (bots fill empty spots)</legend><div class="seg" id="roomSize"></div></fieldset>
+                <fieldset class="seg-row"><legend>Bot skill</legend><div class="seg" id="roomLevel"></div></fieldset>
+                <fieldset class="seg-row"><legend>Round</legend><div class="seg" id="roomSeconds"></div></fieldset>
+            </form>
+            <p id="lobbyWait" class="wait">Waiting for the host to start the round</p>
+            <div class="lobby-actions">
+                <button id="btnStart" class="btn btn-primary" type="button">Start round</button>
+                <button id="btnLeave" class="btn btn-ghost" type="button">Leave room</button>
             </div>
         </div>
-    </main>
+    </section>
 
-    <!-- LOBBY BENTO GRID -->
-    <main id="lobbyScreen" class="screen">
-        <div class="bento-container">
-            <div class="bento-header">
-                <p class="eyebrow">ROOM CODE</p>
-                <h2 id="displayRoomCode" class="room-code-title">----</h2>
-            </div>
-            
-            <div class="bento-grid">
-                <!-- Map Cell -->
-                <div class="bento-cell map-cell" id="bentoMapCell">
-                    <div class="cell-content">
-                        <p class="cell-label">ARENA</p>
-                        <h3 id="displayMapName" class="cell-title">Classic</h3>
-                        <p id="displayMapDesc" class="cell-desc">Open rooftop chase with ramps.</p>
-                        
-                        <!-- Host Map Selector (Hidden if not host) -->
-                        <div id="hostMapSelector" class="host-controls hidden">
-                            <button class="arrow-btn" id="btnPrevMap">←</button>
-                            <span class="control-label">CHANGE</span>
-                            <button class="arrow-btn" id="btnNextMap">→</button>
-                        </div>
-                    </div>
-                    <div class="cell-bg" id="mapBgPreview"></div>
-                </div>
-
-                <!-- Players Cell -->
-                <div class="bento-cell roster-cell">
-                    <div class="cell-content">
-                        <p class="cell-label">ROSTER</p>
-                        <div id="lobbyPlayerList" class="player-list">
-                            <!-- Populated by JS -->
-                        </div>
-                        
-                        <div id="hostSizeSelector" class="host-controls hidden">
-                            <button class="arrow-btn" id="btnSizeDown">-</button>
-                            <span class="control-label" id="displayMaxPlayers">4 PLAYERS</span>
-                            <button class="arrow-btn" id="btnSizeUp">+</button>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Action Cell -->
-                <div class="bento-cell action-cell" id="bentoActionCell">
-                    <button id="btnStartGame" class="btn-massive hidden">START GAME</button>
-                    <div id="waitingForHostStatus" class="waiting-status">WAITING FOR HOST...</div>
-                </div>
+    <!-- Results -->
+    <section id="results" class="screen results" aria-labelledby="resultsTitle" hidden>
+        <div class="panel results-panel">
+            <p id="resultsMap" class="eyebrow"></p>
+            <h2 id="resultsTitle" class="results-title"></h2>
+            <p id="resultsSub" class="results-sub"></p>
+            <ol id="standings" class="standings"></ol>
+            <div class="results-actions">
+                <button id="btnAgain" class="btn btn-primary" type="button">Play again</button>
+                <button id="btnResultsMenu" class="btn btn-ghost" type="button">Main menu</button>
             </div>
         </div>
-    </main>
+    </section>
 
-    <!-- ERROR TOAST -->
-    <div id="errorMessage" class="error-toast hidden"></div>
+    <!-- Pause -->
+    <section id="pause" class="sheet" aria-labelledby="pauseTitle" hidden>
+        <div class="panel sheet-panel pause-panel">
+            <h2 id="pauseTitle">Paused</h2>
+            <p id="pauseNote" class="note"></p>
+            <button id="btnResume" class="btn btn-primary" type="button">Resume</button>
+            <button id="btnSound" class="btn btn-secondary" type="button">Sound: on</button>
+            <button id="btnQuit" class="btn btn-ghost" type="button">Leave round</button>
+        </div>
+    </section>
 
-    <!-- GAME CANVAS -->
-    <main id="gameScreen" class="screen">
-        <div class="hud-shell">
-            <div id="gameInfo">
-                <div id="status" class="hud-chip">Role <span id="playerRole"></span></div>
-                <div id="timer" class="hud-chip">Clock <span id="timeDisplay">75</span>s</div>
-            </div>
-            <div id="roundBanner" class="round-banner hidden"></div>
-            <canvas id="gameCanvas"></canvas>
-            
-            <div id="gameOverScreen" class="game-over-screen hidden">
-                <div class="game-over-card">
-                    <p class="game-over-label">Round Over</p>
-                    <h2 id="gameOverTitle">LOSER</h2>
-                    <p id="gameOverPlayer" class="game-over-player"></p>
-                    <p id="gameOverMessage" class="game-over-message"></p>
-                    <button id="playAgainBtn" class="play-again-btn">BACK TO LOBBY</button>
-                </div>
-            </div>
-        </div>
-    </main>
-
-    <script src="/socket.io/socket.io.js"></script>
-    <script type="module" src="js/main.js?v=1789832765"></script>
-    <!-- Mobile Controls -->
-    <div id="mobileControls" class="mobile-controls hidden">
-        <div class="dpad">
-            <button id="btnLeft" class="touch-btn">◀</button>
-            <button id="btnRight" class="touch-btn">▶</button>
-        </div>
-        <div class="action-buttons">
-            <button id="btnJump" class="touch-btn">JUMP</button>
-        </div>
-    </div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <noscript><p class="noscript">TAG needs JavaScript to run.</p></noscript>
+</div>
 </body>
 </html>
