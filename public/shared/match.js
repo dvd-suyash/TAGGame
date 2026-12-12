@@ -8,7 +8,7 @@ import { BotBrain } from './bot.js';
 import { createCharacter, stepCharacter, placeCharacter, EV_FELL } from './physics.js';
 import { mulberry32, shuffle } from './rng.js';
 
-const HIST = 48; // position samples kept per player for lag-compensated tag claims
+const HIST = 72; // position samples kept per player for lag-compensated tag claims (1.2 s at 60 Hz)
 
 export class Match {
     constructor({
@@ -202,7 +202,8 @@ export class Match {
 
     // A client that is IT says it touched someone. Accept if the touch is plausible against
     // the target's recent positions (what the tagger saw on screen lags the server a bit).
-    claimTag(taggerId, targetId) {
+    // seenAt: the server clock of the moment the tagger saw on screen, if the client sent it.
+    claimTag(taggerId, targetId, seenAt = null) {
         const it = this.it;
         if (!it || it.id !== taggerId || !this.canTagNow(it)) return false;
         const target = this.player(targetId);
@@ -211,10 +212,19 @@ export class Match {
             this.applyTag(it, target);
             return true;
         }
+        // rewind to what the tagger saw (bounded), or fall back to a short recent window
+        let from = this.clock - C.CLAIM_WINDOW;
+        let to = this.clock;
+        if (Number.isFinite(seenAt)) {
+            const t = Math.min(this.clock, Math.max(this.clock - C.CLAIM_MAX_REWIND, seenAt));
+            from = t - C.CLAIM_SLACK;
+            to = t + C.CLAIM_SLACK;
+        }
         const sample = { x: 0, y: 0, z: 0 };
         for (let k = 0; k < target.histCount; k++) {
             const i = ((target.histHead - 1 - k + HIST) % HIST) * 4;
-            if (target.hist[i] < this.clock - C.CLAIM_WINDOW) break;
+            if (target.hist[i] < from) break;
+            if (target.hist[i] > to) continue;
             sample.x = target.hist[i + 1];
             sample.y = target.hist[i + 2];
             sample.z = target.hist[i + 3];

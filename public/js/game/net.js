@@ -67,7 +67,7 @@ export class Net {
     settings(s) { this.socket.emit('room:settings', s); }
     start() { this.socket.emit('room:start'); }
     sendState(arr) { this.socket.volatile.emit('state', arr); }
-    claim(id) { this.socket.emit('tag:claim', id); }
+    claim(id, seenAt) { this.socket.emit('tag:claim', { id, t: seenAt }); }
 
     ping() {
         if (!this.socket.connected) return;
@@ -243,7 +243,8 @@ export class OnlineSession {
             if (this.world.segmentBlocked(c.x, c.y + chest, c.z, p.x, p.y + chest, p.z)) continue;
             if ((this.claimAt.get(p.id) || 0) > t) continue;
             this.claimAt.set(p.id, t + 0.15);
-            this.net.claim(p.id);
+            // others are drawn INTERP behind the server clock estimate: that is when we saw them
+            this.net.claim(p.id, this.serverNow() - INTERP);
         }
     }
 

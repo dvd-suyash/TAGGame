@@ -292,10 +292,14 @@ io.on('connection', socket => {
         });
     }));
 
-    socket.on('tag:claim', guard('tag:claim', targetId => {
+    // payload: target id, or { id, t } where t is the server clock of what the tagger saw
+    socket.on('tag:claim', guard('tag:claim', claim => {
         const r = room();
-        if (!r || !r.match || r.phase !== 'playing' || typeof targetId !== 'string') return;
-        r.match.claimTag(socket.id, targetId);
+        if (!r || !r.match || r.phase !== 'playing') return;
+        const targetId = typeof claim === 'string' ? claim : claim && claim.id;
+        if (typeof targetId !== 'string') return;
+        const seenAt = claim && Number.isFinite(claim.t) ? claim.t : null;
+        r.match.claimTag(socket.id, targetId, seenAt);
     }));
 
     socket.on('ping:t', guard('ping:t', ack => {

@@ -41,7 +41,9 @@ export const TAG_HEIGHT = 1.35;           // feet-to-feet, vertical
 export const TAG_COOLDOWN = 0.6;
 export const STUN_TIME = 0.9;             // new IT is dizzy: no instant tag-backs
 export const CLAIM_TOLERANCE = 0.3;       // extra reach allowed for lag-compensated tag claims
-export const CLAIM_WINDOW = 0.35;         // seconds of target history a claim may match
+export const CLAIM_WINDOW = 0.35;         // seconds of target history a claim without a timestamp may match
+export const CLAIM_MAX_REWIND = 0.8;      // a claim may say it saw the target up to this long ago
+export const CLAIM_SLACK = 0.12;          // +- seconds around that moment, for snapshot timing jitter
 
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 6;

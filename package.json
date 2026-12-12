@@ -8,7 +8,7 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "vendor": "node scripts/build-vendor.mjs",
-    "test": "node scripts/physics-test.mjs && node scripts/sim-test.mjs",
+    "test": "node scripts/physics-test.mjs && node scripts/sim-test.mjs && node scripts/claim-test.mjs",
     "test:net": "node scripts/net-test.mjs"
   },
   "dependencies": {
