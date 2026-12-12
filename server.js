@@ -56,7 +56,15 @@ app.get('/api/qr.svg', (req, res) => {
 });
 
 const http = createServer(app);
-const io = new Server(http, { maxHttpBufferSize: 16 * 1024, pingInterval: 10000, pingTimeout: 8000 });
+// A phone that drops off (Wi-Fi to mobile data, a tunnel) gets this long to come back with the
+// same id and seat; Socket.IO restores its rooms and data, and the room keeps its runner.
+const REJOIN_GRACE_MS = 30000;
+const io = new Server(http, {
+    maxHttpBufferSize: 16 * 1024,
+    pingInterval: 10000,
+    pingTimeout: 8000,
+    connectionStateRecovery: { maxDisconnectionDuration: REJOIN_GRACE_MS, skipMiddlewares: true }
+});
 
 const rooms = new Map();
 
@@ -138,6 +146,7 @@ class Room {
     remove(id) {
         const m = this.members.get(id);
         if (!m) return;
+        clearTimeout(m.dropTimer);
         this.members.delete(id);
         m.socket.leave(this.code);
         m.socket.data.room = null;
@@ -208,6 +217,12 @@ class Room {
     }
 
     step(now) {
+        // Socket.IO can only restore a dropped player from a recent non-volatile packet
+        // (snapshots are volatile), so keep one going out even when nothing happens.
+        if (!(now - this.lastBeat < 5000)) {
+            this.lastBeat = now;
+            io.to(this.code).emit('room:beat');
+        }
         if (!this.match || this.phase !== 'playing') return;
         const dt = Math.min(0.25, (now - this.lastStep) / 1000);
         this.lastStep = now;
@@ -232,7 +247,17 @@ function guard(name, fn) {
 }
 
 io.on('connection', socket => {
-    socket.data.room = null;
+    // back within the grace period: same id, same seat; swap in the new socket
+    const back = socket.recovered && socket.data.room ? rooms.get(socket.data.room) : null;
+    const seat = back && back.members.get(socket.id);
+    if (seat) {
+        clearTimeout(seat.dropTimer);
+        seat.dropTimer = null;
+        seat.socket = socket;
+        socket.join(back.code);
+    } else {
+        socket.data.room = null;
+    }
     const bucket = { t: Date.now(), n: 0 };
     const room = () => (socket.data.room ? rooms.get(socket.data.room) || null : null);
     const leave = () => {
@@ -306,7 +331,17 @@ io.on('connection', socket => {
         if (typeof ack === 'function') ack(Date.now());
     }));
 
-    socket.on('disconnect', guard('disconnect', leave));
+    socket.on('disconnect', guard('disconnect', reason => {
+        const r = room();
+        const m = r && r.members.get(socket.id);
+        // left on purpose: free the seat now; dropped: hold it for the grace period
+        if (!m || reason === 'client namespace disconnect' || reason === 'server namespace disconnect') return leave();
+        clearTimeout(m.dropTimer);
+        m.dropTimer = setTimeout(() => {
+            const still = rooms.get(r.code);
+            if (still && still.members.get(socket.id) === m) still.remove(socket.id);
+        }, REJOIN_GRACE_MS);
+    }));
 });
 
 setInterval(() => {

@@ -504,6 +504,18 @@ legend { padding: 0; margin-bottom: 8px; color: var(--paper-dim); font-size: 0.8
 }
 .timer.is-low { background: var(--accent); box-shadow: none; animation: pulse 1s var(--ease) infinite; }
 @keyframes pulse { 50% { transform: scale(1.06); } }
+.hud-right { justify-self: end; display: flex; align-items: center; gap: 8px; }
+.ping {
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: rgba(10, 10, 12, 0.6);
+    font-size: 0.72rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: #8fe39b;
+}
+.ping.is-meh { color: #ffd166; }
+.ping.is-bad { color: #ff7a66; }
 
 .roster { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .roster li {

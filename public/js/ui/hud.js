@@ -25,6 +25,8 @@ export class Hud {
         this.vignette = $('vignette');
         this.arrowsEl = $('arrows');
         this.spectate = $('spectate');
+        this.ping = $('ping');
+        this.lastPing = '';
         this.arrows = [];
         this.rosterKey = '';
         this.roleKey = '';
@@ -77,6 +79,17 @@ export class Hud {
             this.lastTimer = shown;
             this.timerText.textContent = shown;
             this.timer.classList.toggle('is-low', session.phase === 'live' && session.timeLeft <= 10);
+        }
+
+        // ping: online only; green under 100 ms, amber under 200, red above
+        const rtt = session.kind === 'online' ? Math.round(session.net.rtt) : 0;
+        const pingText = !rtt ? '' : session.net.connected ? `${rtt} ms` : 'offline';
+        if (pingText !== this.lastPing) {
+            this.lastPing = pingText;
+            this.ping.hidden = !pingText;
+            this.ping.textContent = pingText;
+            this.ping.classList.toggle('is-meh', rtt >= 100 && rtt < 200);
+            this.ping.classList.toggle('is-bad', rtt >= 200 || !session.net.connected);
         }
 
         // roster (rebuilt only when names/bots change; IT time updates in place)

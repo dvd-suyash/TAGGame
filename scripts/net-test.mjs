@@ -111,6 +111,17 @@ try {
     await sleep(200);
     check(log.a.filter(e => e.type === 'tag' && e.taggerId === notIt.id).length === 0 || log.a.filter(e => e.type === 'tag').length === tagsBefore, 'claims from a runner who is not IT are ignored');
 
+    // b's network drops mid-round (phone switching Wi-Fi to mobile data) and comes back
+    const bId = b.id;
+    const snapsBefore = snaps.b;
+    b.io.engine.close();
+    await new Promise(r => b.once('connect', r));
+    check(b.recovered && b.id === bId, 'a dropped player reconnects with the same id');
+    await sleep(400);
+    check(snaps.b > snapsBefore, 'snapshots resume after the reconnect');
+    check(!log.a.some(e => e.type === 'roster' && e.players.find(p => p.id === bId)?.isBot), 'a reconnected runner is not handed to a bot');
+    check(states.a.members.some(m => m.id === bId), 'the reconnected player keeps their seat');
+
     // host leaves mid-round: the round goes on, a bot takes over, b becomes host
     const aId = a.id;
     a.disconnect();

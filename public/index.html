@@ -31,9 +31,12 @@
         <div class="hud-top">
             <ol id="roster" class="roster" aria-label="Players"></ol>
             <div id="timer" class="timer" role="timer" aria-label="Time left"><span id="timerText">1:15</span></div>
+            <div class="hud-right">
+            <span id="ping" class="ping" title="Round trip to the game server" hidden></span>
             <button id="btnPause" class="icon-btn hud-pause" type="button" aria-label="Pause">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.5"/><rect x="14" y="5" width="4" height="14" rx="1.5"/></svg>
             </button>
+            </div>
         </div>
         <p id="role" class="role" aria-live="polite"></p>
         <div id="countdown" class="countdown" aria-live="assertive"></div>

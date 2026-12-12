@@ -212,9 +212,30 @@ async function ensureNet() {
         menus.toast(info.reason || 'The room was closed.');
         goHome();
     });
-    net.on('disconnect', () => {
-        if (screen !== 'home') {
+    // A dropped phone gets 30 s to come back to its seat (the server holds it that long).
+    let dropTimer = null;
+    net.on('disconnect', reason => {
+        if (screen === 'home') return;
+        if (reason === 'io server disconnect' || reason === 'io client disconnect') {
             menus.toast('Lost connection to the game server.', 4000);
+            goHome();
+            return;
+        }
+        menus.toast('Connection lost. Reconnecting…', 30000);
+        clearTimeout(dropTimer);
+        dropTimer = setTimeout(() => {
+            if (net.connected || screen === 'home') return;
+            menus.toast('Could not reconnect. Check your internet and join again.', 5000);
+            goHome();
+        }, 30000);
+    });
+    net.on('connect', recovered => {
+        clearTimeout(dropTimer);
+        // came back after we gave up: give the seat back instead of leaving a ghost
+        if (screen === 'home') { if (recovered) net.leave(); return; }
+        if (recovered) menus.toast('Back in the game.', 1500);
+        else {
+            menus.toast('The server restarted or your seat expired. Join again.', 5000);
             goHome();
         }
     });

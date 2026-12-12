@@ -1,5 +1,5 @@
 // Online play. Your own runner moves instantly in your browser and reports its state; the
-// server runs bots, tags and the timer; everyone else is drawn 100 ms in the past,
+// server runs bots, tags and the timer; everyone else is drawn 80-300 ms in the past,
 // smoothly interpolated between server snapshots.
 import { io } from '/socket.io/socket.io.esm.min.js';
 import * as C from '../../shared/constants.js';
@@ -8,7 +8,11 @@ import { World, moverOffset } from '../../shared/world.js';
 import { createCharacter, stepCharacter, placeCharacter, EV_FELL } from '../../shared/physics.js';
 import { viewOf } from './session.js';
 
-const INTERP = 0.1;
+// Others are drawn this far in the past. It grows when snapshots arrive unevenly
+// (mobile data) and shrinks back on a steady link.
+const INTERP_MIN = 0.08;
+const INTERP_MAX = 0.3;
+const SNAP_INTERVAL = 1 / 30;
 
 export class Net {
     constructor() {
@@ -29,7 +33,7 @@ export class Net {
             this.fire('closed', info);
         });
         s.on('disconnect', reason => this.fire('disconnect', reason));
-        s.on('connect', () => this.fire('connect'));
+        s.on('connect', () => this.fire('connect', s.recovered));
         this.pingTimer = setInterval(() => this.ping(), 3000);
     }
 
@@ -106,6 +110,8 @@ export class OnlineSession {
         this.events = [];
         this.snaps = [];
         this.offset = null;
+        this.jitter = 0;
+        this.interp = 0.1;
         this.liveStart = null;
         this.acc = 0;
         this.ticks = 0;
@@ -145,6 +151,9 @@ export class OnlineSession {
         if (this.offset === null) this.offset = sample;
         else if (sample > this.offset) this.offset += (sample - this.offset) * 0.25;
         else this.offset += (sample - this.offset) * 0.02;
+        // how late this snapshot is against the fastest recent one; decaying peak
+        const late = Math.max(0, this.offset - sample);
+        this.jitter = Math.max(late, this.jitter * 0.97);
         if (live > 0) this.liveStart = clock - live;
         this.timeLeft = data[2];
         // IT time is the server's count, not ours: a throttled tab would fall behind
@@ -243,15 +252,18 @@ export class OnlineSession {
             if (this.world.segmentBlocked(c.x, c.y + chest, c.z, p.x, p.y + chest, p.z)) continue;
             if ((this.claimAt.get(p.id) || 0) > t) continue;
             this.claimAt.set(p.id, t + 0.15);
-            // others are drawn INTERP behind the server clock estimate: that is when we saw them
-            this.net.claim(p.id, this.serverNow() - INTERP);
+            // others are drawn `interp` behind the server clock estimate: that is when we saw them
+            this.net.claim(p.id, this.serverNow() - this.interp);
         }
     }
 
-    // Everyone but me: draw them INTERP seconds in the past, between two snapshots.
+    // Everyone but me: draw them `interp` seconds in the past, between two snapshots.
     interpolate() {
         if (!this.snaps.length) return;
-        const rt = this.serverNow() - INTERP;
+        const want = Math.min(INTERP_MAX, Math.max(INTERP_MIN, SNAP_INTERVAL * 1.5 + this.jitter * 1.2));
+        // ease toward it: up quickly (stutter is worse than delay), down slowly (no visible slow-mo)
+        this.interp += (want - this.interp) * (want > this.interp ? 0.1 : 0.01);
+        const rt = this.serverNow() - this.interp;
         let a = this.snaps[0];
         let b = null;
         for (let i = 0; i < this.snaps.length; i++) {
